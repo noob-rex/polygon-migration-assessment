@@ -46,11 +46,14 @@ class AzureStore:
 
 
 def get_store() -> ObjectStore:
+    if settings.STORAGE_PROVIDER == "gdrive":
+        from .drive_storage import GoogleDriveStore
+        return GoogleDriveStore()
     if settings.STORAGE_PROVIDER == "azure":
         return AzureStore()
     if settings.STORAGE_PROVIDER == "local":
         return LocalStore()
-    raise ImproperlyConfigured("Use STORAGE_PROVIDER=azure or local")
+    raise ImproperlyConfigured("Use STORAGE_PROVIDER=azure, gdrive or local")
 
 
 def upload_pairs(store: ObjectStore, problem_id, cases):
