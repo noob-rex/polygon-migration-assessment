@@ -11,6 +11,7 @@ import sys
 import zipfile
 import tempfile
 import redis
+from django.core.cache import cache
 import logging
 import shutil
 import subprocess
@@ -93,7 +94,7 @@ class PolygonAPI:
         post_params['time'] = request_time
         
         try:
-            response = requests.post(f"{self.API_URL}{method_name}", data=post_params)
+            response = requests.post(f"{self.API_URL}{method_name}", data=post_params, timeout=45)
             response.raise_for_status()
 
             if not expect_json:
@@ -184,7 +185,7 @@ class PolygonAPI:
                 'time': request_time
             }
             
-            response = requests.post(f"{self.API_URL}problem.package", data=post_params)
+            response = requests.post(f"{self.API_URL}problem.package", data=post_params, timeout=45)
             response.raise_for_status()
             
             # Check if response is actually a zip file
@@ -567,22 +568,7 @@ class PolygonAPI:
             logger.error(f"Error during compilation: {e}")
             return None
 
-    def upload_custom_checker_to_azure(self, problem_id, azure_account_url, azure_tenant_id, azure_client_id, azure_username, azure_password, container_name, db_problem_id=None):
-        """
-        Fetches, compiles, and uploads custom checker to Azure Blob Storage.
-        
-        Args:
-            problem_id (str): The Polygon problem ID.
-            azure_account_url (str): Azure Storage Account URL.
-            azure_tenant_id (str): Azure Tenant ID.
-            azure_client_id (str): Azure Client ID.
-            azure_username (str): Azure username.
-            azure_password (str): Azure password.
-            container_name (str): Azure Blob container name.
-            db_problem_id (str, optional): The database problem ID for naming. Defaults to None.
-        """
-        sys.path.append('.')
-        from problems.AzureTestcase import AzureBlobManager
+    def upload_custom_checker(self, problem_id, store, db_problem_id):
         
         logger.info("Processing custom checker for problem %s", problem_id)
         
@@ -604,14 +590,6 @@ class PolygonAPI:
         
         # Use CUSTOM_CHECKER_DIR from environment if available
         checker_dir = settings.CUSTOM_CHECKER_DIR
-        logger.info("Initializing Azure Blob Manager for custom checker upload")
-        blob_manager = AzureBlobManager(
-            account_url=azure_account_url,
-            tenant_id=azure_tenant_id,
-            client_id=azure_client_id,
-            username=azure_username,
-            password=azure_password
-        )
         
         if checker_dir:
             if not os.path.exists(checker_dir):
@@ -627,16 +605,12 @@ class PolygonAPI:
                     problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
                     blob_name = f"test_cases/{problem_id_for_naming}/custom_checker.cpp"
                                         
-                    blob_client = blob_manager.blob_service_client.get_blob_client(
-                        container=container_name, 
-                        blob=blob_name
-                    )
-                    blob_client.upload_blob(source_code.encode('utf-8'), overwrite=True)
+                    store.put(blob_name, source_code.encode('utf-8'))
                     logger.info(f"Uploaded custom checker source code to {blob_name}")
                     return
                 except Exception as e:
                     logger.error(f"Error uploading custom checker source code: {e}")
-                    return
+                    raise
             
             logger.info("Custom checker compiled successfully at: %s", binary_path)
             
@@ -662,16 +636,11 @@ class PolygonAPI:
             logger.info("Uploading custom checker to blob: %s", blob_name)
             
             try:
-                blob_client = blob_manager.blob_service_client.get_blob_client(
-                    container=container_name, 
-                    blob=blob_name
-                )
-                blob_client.upload_blob(binary_data, overwrite=True)
+                store.put(blob_name, binary_data)
                 logger.info(f"Successfully uploaded custom checker to {blob_name}")
             except Exception as e:
                 logger.error(f"Error uploading custom checker: {e}")
-                logger.error(f"Container: {container_name}, Blob: {blob_name}")
-                logger.error(f"Binary size: {len(binary_data)} bytes")
+                raise
         else:
             # Fallback to temporary directory if CUSTOM_CHECKER_DIR is not set
             with tempfile.TemporaryDirectory() as temp_dir:
@@ -685,16 +654,12 @@ class PolygonAPI:
                         problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
                         blob_name = f"test_cases/{problem_id_for_naming}/custom_checker.cpp"
                                             
-                        blob_client = blob_manager.blob_service_client.get_blob_client(
-                            container=container_name, 
-                            blob=blob_name
-                        )
-                        blob_client.upload_blob(source_code.encode('utf-8'), overwrite=True)
+                        store.put(blob_name, source_code.encode('utf-8'))
                         logger.info(f"Uploaded custom checker source code to {blob_name}")
                         return
                     except Exception as e:
                         logger.error(f"Error uploading custom checker source code: {e}")
-                        return
+                        raise
                 
                 logger.info("Custom checker compiled successfully at: %s", binary_path)
                 
@@ -720,95 +685,22 @@ class PolygonAPI:
                 logger.info("Uploading custom checker to blob: %s", blob_name)
                 
                 try:
-                    blob_client = blob_manager.blob_service_client.get_blob_client(
-                        container=container_name, 
-                        blob=blob_name
-                    )
-                    blob_client.upload_blob(binary_data, overwrite=True)
+                    store.put(blob_name, binary_data)
                     logger.info(f"Successfully uploaded custom checker to {blob_name}")
                 except Exception as e:
                     logger.error(f"Error uploading custom checker: {e}")
-                    logger.error(f"Container: {container_name}, Blob: {blob_name}")
-                    logger.error(f"Binary size: {len(binary_data)} bytes")
+                    raise
 
-    def migrate_to_azure_blob(self, problem_id, azure_account_url, azure_tenant_id, azure_client_id, azure_username, azure_password, container_name, db_problem_id=None, testset='tests'):
-        """
-        Fetches all test cases from Redis (or Polygon as fallback) and uploads them to Azure Blob Storage using AzureBlobManager.
-        Each test case's input and output are uploaded as separate blobs.
-        Only test cases with both input and output are uploaded.
-        Also handles custom checker compilation and upload if present.
+    def migrate_to_storage(self, problem_id, db_problem_id, testset="tests"):
+        from .storage import get_store, upload_pairs
 
-        Args:
-            problem_id (str): The Polygon problem ID.
-            azure_account_url (str): Azure Storage Account URL.
-            azure_tenant_id (str): Azure Tenant ID.
-            azure_client_id (str): Azure Client ID.
-            azure_username (str): Azure username.
-            azure_password (str): Azure password.
-            container_name (str): Azure Blob container name.
-            db_problem_id (str, optional): The database problem ID for naming. Defaults to None.
-            testset (str, optional): The testset name. Defaults to 'tests'.
-        """
-        sys.path.append('.')  # Ensure root dir is in path for import
-        from problems.AzureTestcase import AzureBlobManager
-
-        logger.info("Starting migrate_to_azure_blob for problem %s", problem_id)
-
-        # Try to get test cases from Redis first
-        test_cases = self.get_test_cases_from_redis(problem_id)
-        if test_cases is None:
-            # Fallback to fetching from Polygon if not in Redis
-            logger.warning('Test cases not found in Redis, fetching from Polygon')
-            test_cases = self.get_all_test_cases(problem_id, testset)
-            # Store them in Redis for future use
-            self.store_test_cases_in_redis(problem_id, test_cases, expiry_hours=0.5)
-        else:
-            logger.info('Retrieved test cases from Redis for Azure migration (saved Polygon API call)')
-        
-        logger.info("Retrieved %d test cases for Azure migration", len(test_cases))
-
-        blob_manager = AzureBlobManager(
-            account_url=azure_account_url,
-            tenant_id=azure_tenant_id,
-            client_id=azure_client_id,
-            username=azure_username,
-            password=azure_password
-        )
-
-        problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
-        logger.info("Using problem_id_for_naming: %s", problem_id_for_naming)
-        
-        # Delete all test cases before updating the new ones
-        logger.info("Deleting existing test cases from Azure")
-        blob_manager.empty_blob(container_name, problem_id_for_naming)
-
-        uploaded_count = 0
-        for idx, test in enumerate(test_cases, start=1):
-            input_data = test.get('input', '')
-            output_data = test.get('output', '')
-            if input_data and output_data:
-                # Use database problem ID if provided, otherwise fall back to polygon_id
-                blob_manager.upload_test_case(container_name, problem_id_for_naming, idx, input_data, output_data)
-                uploaded_count += 1
-            else:
-                logger.warning(f"Skipping test case #{idx}: missing input or output. input: {repr(input_data[:50] + ('...' if len(input_data) > 50 else ''))}, output: {repr(output_data[:50] + ('...' if len(output_data) > 50 else ''))}")
-        
-        logger.info("Uploaded %d test cases to Azure", uploaded_count)
-        
-        # Handle custom checker if present
-        logger.info("Starting custom checker processing for problem %s", problem_id)
-        self.upload_custom_checker_to_azure(
-            problem_id, 
-            azure_account_url, 
-            azure_tenant_id, 
-            azure_client_id, 
-            azure_username, 
-            azure_password, 
-            container_name, 
-            db_problem_id
-        )
-        logger.info("Completed custom checker processing for problem %s", problem_id)
-        logger.info("Completed migrate_to_azure_blob for problem %s", problem_id)
+        store = get_store()
+        cases = self.get_test_cases_from_redis(problem_id)
+        if cases is None:
+            cases = self.get_all_test_cases(problem_id, testset)
+            self.store_test_cases_in_redis(problem_id, cases)
+        upload_pairs(store, db_problem_id, cases)
+        self.upload_custom_checker(problem_id, store, db_problem_id)
 
     def delete_problem_test_case_cache(self, db_problem_id):
         """
@@ -819,6 +711,8 @@ class PolygonAPI:
         """
         pattern = f"oj_dev_with_redis_storage_test_cases_{db_problem_id}*"
         logger.info("pattern %s", pattern)
+        if settings.LOCAL_DEMO:
+            return
         try:
             REDIS_HOST = settings.REDIS_HOST
             REDIS_PORT = settings.REDIS_PORT
@@ -848,6 +742,9 @@ class PolygonAPI:
             test_cases (list): List of test case dictionaries.
             expiry_hours (float): Expiry time in hours (default 0.5 = 30 minutes).
         """
+        if settings.LOCAL_DEMO:
+            cache.set(f"polygon:{polygon_id}", test_cases, int(expiry_hours * 3600))
+            return True
         try:
             REDIS_HOST = settings.REDIS_HOST
             REDIS_PORT = settings.REDIS_PORT
@@ -895,6 +792,8 @@ class PolygonAPI:
         Returns:
             list: List of test case dictionaries, or None if not found or error.
         """
+        if settings.LOCAL_DEMO:
+            return cache.get(f"polygon:{polygon_id}")
         try:
             REDIS_HOST = settings.REDIS_HOST
             REDIS_PORT = settings.REDIS_PORT
@@ -947,6 +846,8 @@ class PolygonAPI:
         Args:
             polygon_id (str): The Polygon problem ID.
         """
+        if settings.LOCAL_DEMO:
+            return cache.delete(f"polygon:{polygon_id}")
         try:
             REDIS_HOST = settings.REDIS_HOST
             REDIS_PORT = settings.REDIS_PORT

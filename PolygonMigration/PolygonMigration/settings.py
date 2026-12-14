@@ -191,3 +191,13 @@ AUTHENTICATION_BACKENDS = [
 ]
 
 CUSTOM_CHECKER_DIR = os.getenv("CUSTOM_CHECKER_DIR")
+
+LOCAL_DEMO = os.getenv("LOCAL_DEMO", "False").lower() == "true"
+if LOCAL_DEMO:
+    DATABASES = {"default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "demo.sqlite3",
+    }}
+
+STORAGE_PROVIDER = os.getenv("STORAGE_PROVIDER", "azure").lower()
+AZURE_STORAGE_CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
