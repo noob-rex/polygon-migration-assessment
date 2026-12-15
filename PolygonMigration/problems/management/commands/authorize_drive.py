@@ -9,6 +9,9 @@ from problems.drive_storage import SCOPES
 class Command(BaseCommand):
     help = "Authorize this application to use a dedicated Google Drive folder"
 
+    def add_arguments(self, parser):
+        parser.add_argument("--no-browser", action="store_true")
+
     def handle(self, *args, **options):
         from google_auth_oauthlib.flow import InstalledAppFlow
         from googleapiclient.discovery import build
@@ -22,8 +25,9 @@ class Command(BaseCommand):
             if not client_file.is_file():
                 raise CommandError("Save the Desktop OAuth client JSON at " + str(client_file))
             flow = InstalledAppFlow.from_client_secrets_file(str(client_file), SCOPES)
-            credentials = flow.run_local_server(host="localhost", port=0, open_browser=True,
-                                                timeout_seconds=180)
+            credentials = flow.run_local_server(host="localhost", port=0,
+                                                open_browser=not options["no_browser"],
+                                                timeout_seconds=600)
             token.parent.mkdir(parents=True, exist_ok=True)
             token.write_text(credentials.to_json(), encoding="utf-8")
 
