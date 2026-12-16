@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class PolygonAPI:
     """
     A service class to interact with the Polygon API.
-    Handles authentication and provides methods to fetch problem data, test cases, and manage migration to Azure.
+    Handles authentication, source data, test caching, checker compilation and storage migration.
     """
     API_URL = "https://polygon.codeforces.com/api/"
 
@@ -256,39 +256,6 @@ class PolygonAPI:
         logger.info("Polygon problem.info response: %s", info)
         return info
 
-    def get_statements(self, problem_id):
-        """
-        Fetches problem statements from Polygon.
-
-        Args:
-            problem_id (str): The Polygon problem ID.
-
-        Returns:
-            dict: The problem statements as returned by the API.
-        """
-        logger.info("Fetching statements for %s", problem_id)
-        return self._make_request('problem.statements', {'problemId': problem_id})
-
-    def get_test_script(self, problem_id, testset='tests'):
-        """
-        Fetches the test script for a given problem and testset from Polygon.
-
-        Args:
-            problem_id (str): The Polygon problem ID.
-            testset (str, optional): The testset name. Defaults to 'tests'.
-
-        Returns:
-            str: The test script or an error message if not found.
-        """
-        logger.info("Fetching test script for %s, testset", problem_id)
-        try:
-            return self._make_request('problem.script', {
-                'problemId': problem_id,
-                'testset': testset
-            })
-        except Exception:
-            return "Test script not found or could not be fetched."
-
     def get_test_cases(self, problem_id, testset='tests'):
         """
         Fetches all test cases for a given problem from Polygon.
@@ -310,44 +277,6 @@ class PolygonAPI:
             return tests
         except Exception:
             return []
-
-    def get_problem_files(self, problem_id):
-        """
-        Fetches all files associated with a problem from Polygon.
-
-        Args:
-            problem_id (str): The Polygon problem ID.
-
-        Returns:
-            dict: The files information as returned by the API.
-        """
-        logger.info("Fetching problem files for %s", problem_id)
-        try:
-            return self._make_request('problem.files', {'problemId': problem_id})
-        except Exception:
-            return {}
-
-    def get_file_content(self, problem_id, file_type, file_name):
-        """
-        Fetches the content of a specific file for a problem from Polygon.
-
-        Args:
-            problem_id (str): The Polygon problem ID.
-            file_type (str): The type of file (e.g., 'resource', 'solution').
-            file_name (str): The name of the file.
-
-        Returns:
-            str: The file content or an error message if not found.
-        """
-        logger.info("Fetching content of %s file %s for problem %s", file_type, file_name, problem_id)
-        try:
-            return self._make_request('problem.viewFile', {
-                'problemId': problem_id,
-                'type': file_type,
-                'name': file_name
-            })
-        except Exception:
-            return f"File {file_name} not found or could not be fetched."
 
     def get_all_test_cases(self, problem_id, testset='tests'):
         """

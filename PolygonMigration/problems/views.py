@@ -2,10 +2,7 @@ from django.shortcuts import render
 from .polygon_api import PolygonAPI
 from .models import Problem, SampleTestCase, ProblemTestCase, ProblemTag
 from django.utils.text import slugify
-from django.db.models import Q
-from bs4 import BeautifulSoup
 from django.conf import settings
-from django.core.cache import cache
 import re
 import lxml.html
 import logging
@@ -88,13 +85,13 @@ def parse_problem_html(html_content):
 def index(request):
     """
     Main view for the problem migration interface. Handles GET and POST requests for migrating problems and test cases
-    between Polygon, the local database, and Azure Blob Storage.
+    between Polygon, the local database, and the configured storage provider.
 
     Handles the following POST actions:
         - Fetches and displays problem info from Polygon.
         - Migrates problem data to the database.
         - Migrates test cases to the database.
-        - Migrates test cases to Azure Blob Storage.
+        - Migrates test cases to the configured storage provider.
 
     Args:
         request (HttpRequest): The incoming HTTP request.
@@ -185,15 +182,14 @@ def index(request):
             try:
                 with transaction.atomic():
                     if migrate_to_azure:
-                        logger.info('Azure migration triggered for polygon_id=%s', polygon_id)
+                        logger.info('Storage migration triggered for polygon_id=%s', polygon_id)
                         problem_obj = Problem.objects.filter(polygon_id=polygon_id).first()
                         if not problem_obj:
                             logger.warning('Problem with Polygon ID %s not in DB', polygon_id)
                             context['error'] = f"Problem with Polygon ID {polygon_id} has not been migrated to the database yet. Please migrate the problem to the database first before migrating test cases to storage."
                             return render(request, 'problems/index.html', context)
                         
-                        # Problem exists in database, proceed with Azure migration
-                        logger.info('Problem found in DB, proceeding with Azure migration')
+                        logger.info('Problem found in DB, proceeding with storage migration')
                         api.delete_problem_test_case_cache(problem_obj.id)
                         api.migrate_to_storage(polygon_id, problem_obj.id)
                         context["success"] = f"Test cases saved to {settings.STORAGE_PROVIDER} storage."
@@ -302,9 +298,9 @@ def index(request):
                             context['error'] = "Please select a difficulty level before migrating to database."
                             raise Exception(context['error'])
                         
-                        # Try to find an existing Problem by polygon_id or by ProblemTag name matching the title
+                        # Identify existing problems by their Polygon source ID.
                         logger.info('Starting DB migration for polygon_id=%s', polygon_id)
-                        problem_obj = Problem.objects.filter(Q(polygon_id=polygon_id)).first()
+                        problem_obj = Problem.objects.filter(polygon_id=polygon_id).first()
                         if problem_obj:
                             logger.info('Updating existing Problem in DB')
                             # Update the existing Problem

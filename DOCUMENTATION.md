@@ -4,7 +4,7 @@
 
 ## Scope and environment
 
-This document describes application commit b60e680 and the behavior tests added alongside this draft. Paths are relative to the repository root.
+This document describes the application at b60e680, its subsequent behavior tests and the repository cleanup. Paths are relative to the repository root.
 
 The application uses Django 5.2.3 and server-rendered HTML. Staff users fetch Polygon problems, save metadata and test previews in a database, and upload complete input/output files to storage. The verified environment uses Python 3.12, SQLite, Django's default process-local cache and Google Drive. PostgreSQL, Redis and Azure remain supported configuration paths, but were not exercised live.
 
@@ -173,7 +173,7 @@ The base URL is https://polygon.codeforces.com/api/. _generate_api_sig adds apiK
 | problem.updateWorkingCopy | Attempted for an already saved problem |
 | problem.viewFile | Custom checker source, with source/resource fallbacks |
 
-Helpers for problem.statements, problem.script and problem.files also exist, but are not invoked by the normal five flows. Statement text comes from the downloaded package.
+Statement text comes from the downloaded package. Unused helpers for statement, script and file listing were removed during repository cleanup.
 
 JSON responses with status FAILED raise errors. Plain-text endpoints bypass JSON status parsing. Several helpers turn failures into empty values, which limits callers' ability to distinguish missing content from a failed request.
 
