@@ -91,7 +91,7 @@ This ranks second because create/update behavior needs to remain correct as prob
 
 **Problem and evidence**
 
-The browser submits synchronous forms to index. showLoading displays an overlay, and the fetch message warns of several minutes of waiting. There is no durable operation ID, stage-by-stage progress, history or retry-from-failed-stage action.
+The browser submits synchronous forms to index. Initial metadata loads are now fast, while full-content downloads and migration still use a loading overlay without per-file progress. There is no durable operation ID, stage-by-stage progress, history or retry-from-failed-stage action.
 
 The storage action writes files before refreshing the display from Polygon. The exception handler at problems/views.py says that all changes were rolled back. Cloud writes may already have completed, and successful context flags are not explicitly removed before rendering an error.
 
@@ -256,6 +256,6 @@ From the directory containing manage.py, run the following commands.
 ..\.venv\Scripts\python.exe manage.py test problems
 ~~~
 
-Eight behavior tests and the complete 19-test suite passed. The five new statement/request tests cover the performance update. These are assistant-run automated checks with controlled fixtures. They do not establish candidate authorship or personal exploration.
+Ten behavior tests and the complete 25-test suite passed. Nine statement/request tests cover direct statement loading, preview bounds and request deduplication. These are assistant-run automated checks with controlled fixtures. They do not establish candidate authorship or personal exploration.
 
-The assertions intentionally describe current defects. They are characterization tests for review, not requirements to preserve defects after a fix. The direct-statement change removes the large-package download bottleneck and duplicate reads within an action. It does not implement the broader data-integrity, reconciliation or durable-operation recommendations above.
+The assertions intentionally describe current defects. They are characterization tests for review, not requirements to preserve defects after a fix. Direct statements remove the package-download bottleneck. Metadata-first previews remove bulk test downloads from initial page loading. Explicit sample/full-content actions preserve access to every test, and only full snapshots are cached. Connection reuse and per-action read memoization reduce repeated network work. It does not implement the broader data-integrity, reconciliation or durable-operation recommendations above.

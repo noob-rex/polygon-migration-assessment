@@ -52,6 +52,8 @@ def index(request):
         migrate_to_azure = request.POST.get('migrate_to_azure')
         migrate_to_db = request.POST.get('migrate_to_db')
         migrate_test_cases_to_db = request.POST.get('migrate_test_cases_to_db')
+        load_all_tests = request.POST.get("load_all_tests")
+        load_sample_tests = request.POST.get("load_sample_tests")
         difficulty = request.POST.get('difficulty', '')
         selected_tags = request.POST.getlist('tags')  # Get selected tags
         new_tag = request.POST.get('new_tag', '').strip()  # Get new tag input
@@ -131,21 +133,19 @@ def index(request):
                     # Statement fields are available directly through the small JSON API.
                     html_data = api.get_statement_data(polygon_id)
 
-                    # Fetch all test cases for display
-                    all_test_cases = []
-                    if(migrate_to_db or migrate_test_cases_to_db or migrate_to_azure):
-                        all_test_cases=api.get_test_cases_from_redis(polygon_id)
-                        if all_test_cases is None:
-                            logger.warning('Test cases not found in Redis, fetching from Polygon')
+                    # A preview must never be cached as a complete migration snapshot.
+                    all_test_cases = api.get_test_cases_from_redis(polygon_id)
+                    if all_test_cases is None:
+                        if migrate_to_db or migrate_test_cases_to_db or migrate_to_azure or load_all_tests:
                             all_test_cases = api.get_all_test_cases(polygon_id)
                             api.store_test_cases_in_redis(polygon_id, all_test_cases, expiry_hours=0.5)
                         else:
-                            logger.info('Retrieved test cases from Redis for test case migration to DB (saved Polygon API call)')
-                    else:
-                        all_test_cases = api.get_all_test_cases(polygon_id)
-                        logger.debug('Fetched all test cases.')
-                        # Store test cases in Redis for this platform (30 minutes expiry)
-                        api.store_test_cases_in_redis(polygon_id, all_test_cases, expiry_hours=0.5)
+                            all_test_cases = api.get_preview_test_cases(
+                                polygon_id, load_samples=bool(load_sample_tests)
+                            )
+                    content_loaded = sum(test.get("content_loaded", True) for test in all_test_cases)
+                    context["loaded_test_count"] = content_loaded
+                    context["test_content_complete"] = content_loaded == len(all_test_cases)
                         
                     
                     # Prepare test cases for display with truncated content
@@ -156,6 +156,7 @@ def index(request):
                         description = test_case.get('description', '')
                         
                         display_test_cases.append({
+                            'content_loaded': test_case.get('content_loaded', True),
                             'index': test_case.get('index', ''),
                             'input_preview': input_data[:50] + ('...' if len(input_data) > 50 else ''),
                             'output_preview': output_data[:50] + ('...' if len(output_data) > 50 else ''),
@@ -444,6 +445,8 @@ def index(request):
                 context['error'] = f"Migration failed and all changes have been rolled back. Reason: {str(e)}"
                 # Compensate for Redis: clear any cached test cases if needed
                 api.clear_test_cases_from_redis(polygon_id)
+            finally:
+                api.close()
 
     # Update selected_tags_json after all context updates
     if 'selected_tags' in context:

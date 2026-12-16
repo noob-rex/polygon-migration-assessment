@@ -97,11 +97,11 @@ The shared fetch sequence runs inside transaction.atomic.
 1. get_problem_info calls problem.info for limits and metadata.
 2. get_statement_data calls problem.statements and selects its English statement. This avoids downloading the full multi-megabyte problem package.
 3. The structured statement fields are mapped directly to title, legend, input/output specifications, notes and tutorial/editorial. A missing English statement or invalid field produces a clear error.
-4. get_all_test_cases calls problem.tests, then problem.testInput and problem.testAnswer for every source index. It maps useInStatements to is_sample.
-5. The complete fetched cases are cached for 30 minutes. Local mode uses polygon:{polygon_id}. Redis mode stores a count key and per-test JSON keys.
-6. The handler retrieves checker information and the reported test count, builds fetched_problem and produces 50-character previews with full content for the modal.
+4. The initial fetch calls problem.tests and lists metadata for every case. It does not wait for input/output files. Load sample content requests at most three sample pairs; Load all test content requests every pair. Both are explicit POST actions on the same page.
+5. Only complete full-content fetches are cached for 30 minutes. A metadata/sample preview is never stored as a complete migration snapshot. Local mode uses polygon:{polygon_id}; Redis uses count and per-case keys. Existing complete cached data can be reused.
+6. The handler retrieves checker information and the count and renders fetched_problem. The page states how many test contents are loaded. Unloaded rows display Not loaded; loaded rows have 50-character previews and full-content controls where needed.
 
-The user sees metadata, statement sections and test previews. For a newly fetched problem, the main solution is obtained after database migration. An already saved problem can show it during fetch.
+The user first sees metadata, statement sections and the full test list. Sample or full test contents can then be loaded explicitly. For a newly fetched problem, the main solution is obtained after database migration. An already saved problem can show it during fetch.
 
 Fetch creates no Problem or test records, although it writes cache data. The updateWorkingCopy call for an existing problem also means the flow is not entirely read-only against Polygon.
 
@@ -113,7 +113,7 @@ The user selects difficulty and tags, then clicks Create/Update problem in Datab
 
 The form submits problem_id, migrate_to_db=1, difficulty, tags and the CSRF token to POST /. The backend additionally supports new_tag, while the current picker normally submits new names through tags.
 
-index repeats the shared fetch sequence, using cached tests when available. It requires a nonempty difficulty and creates or updates Problem by polygon_id. It derives slug with slugify(title). Both polygon_id and slug have unique database constraints.
+index repeats the shared fetch sequence, obtaining complete test contents for migration and using a complete cached snapshot when available. It requires a nonempty difficulty and creates or updates Problem by polygon_id. It derives slug with slugify(title). Both polygon_id and slug have unique database constraints.
 
 The saved fields include title, difficulty, statement sections, limits, checker type, reported count and notes. Constraints receive the empty value prepared by the view, and editorial receives the statement tutorial. The handler clears existing tag relationships, creates missing ProblemTag rows and attaches the submitted tags.
 
@@ -160,7 +160,7 @@ After upload, index performs another shared display refresh. Success produces th
 
 ### Polygon API
 
-The base URL is https://polygon.codeforces.com/api/. _generate_api_sig adds apiKey and time, sorts and URL-encodes the parameters, prefixes a random six-character value and appends the secret for SHA-512 hashing. apiSig is the prefix plus digest. The secret is not sent as a separate request field. POST requests have a 45-second timeout.
+The base URL is https://polygon.codeforces.com/api/. _generate_api_sig adds apiKey and time, sorts and URL-encodes the parameters, prefixes a random six-character value and appends the secret for SHA-512 hashing. apiSig is the prefix plus digest. The secret is not sent as a separate request field. Requests share a session within an API instance to reuse connections. The connection timeout is five seconds and the read timeout is 20 seconds. The view closes the session after processing.
 
 | Method | Purpose |
 | --- | --- |
@@ -222,8 +222,13 @@ Adapters implement ObjectStore.put(key, data). Provider selection and authentica
 ..\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
 ~~~
 
-The updated suite has 19 passing tests and no pending model changes. Six storage tests cover local bytes, mocked Azure uploads, mocked Drive creation/update/read-back and upload failures. Eight behavior tests cover the assigned edge cases, source-fetch failure, misleading rollback and stale storage files. Five additional tests cover direct statement mapping, missing/invalid fields, duplicate-read suppression and mutation invalidation.
+The updated suite has 25 passing tests and no pending model changes. Six storage tests cover local bytes, mocked Azure uploads, mocked Drive creation/update/read-back and upload failures. Ten behavior tests cover the assigned edge cases, source-fetch failure, misleading rollback, stale files and the separation of previews from full migration snapshots. Nine statement/request tests cover field mapping, validation, bounded sample loading, metadata-only fetches, duplicate-read suppression and mutation invalidation.
 
 Behavior tests use an isolated database and controlled fixtures, without contacting Polygon or Drive. They characterize current behavior, including defects. The earlier live A+B and Drive checks are separate evidence.
 
 The candidate must still personally read the code, exercise the flows, review and rewrite the drafts, provide independent issue analysis, record the requested face-and-voice demo and state actual time spent and blockers. The repository was made public at the user's request despite the brief's private-repository requirement. The last collaborator check showed an invitation pending for nalinabrol.
+
+
+## Fast initial previews
+
+The live metadata-only page for Polygon 69943, Less or Equal, was measured at 3.66 seconds. It lists all 36 tests with no test-file downloads. Loading its two sample pairs separately took 7.66 seconds. Full test-content loading and migration still transfer all required files and can take longer depending on their size and the source connection. The initial preview is deliberately not represented as a complete test download.

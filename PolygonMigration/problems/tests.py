@@ -94,6 +94,45 @@ class GoogleDriveTests(SimpleTestCase):
 
 
 class FastStatementTests(SimpleTestCase):
+    def test_preview_lists_every_test_but_downloads_only_samples(self):
+        tests = [{"index": n, "useInStatements": n <= 2} for n in range(1, 37)]
+        api = PolygonAPI()
+        with patch.object(api, "_make_request", return_value=tests), patch.object(
+            api, "_make_plain_request", return_value="sample content"
+        ) as read:
+            cases = api.get_preview_test_cases("69943", load_samples=True)
+        self.assertEqual(len(cases), 36)
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual(sum(c["content_loaded"] for c in cases), 2)
+        self.assertFalse(cases[-1]["content_loaded"])
+
+    def test_preview_sample_downloads_are_bounded(self):
+        api = PolygonAPI()
+        with patch.object(api, "_make_request", return_value=[
+            {"index": n, "useInStatements": True} for n in range(1, 11)
+        ]), patch.object(api, "_make_plain_request", return_value="data") as read:
+            cases = api.get_preview_test_cases("1", load_samples=True)
+        self.assertEqual(read.call_count, 6)
+        self.assertEqual(sum(c["content_loaded"] for c in cases), 3)
+
+    def test_initial_preview_never_downloads_files_even_with_samples(self):
+        api = PolygonAPI()
+        with patch.object(api, "_make_request", return_value=[{
+            "index": 1, "useInStatements": True,
+        }]), patch.object(api, "_make_plain_request") as read:
+            cases = api.get_preview_test_cases("1")
+        read.assert_not_called()
+        self.assertFalse(cases[0]["content_loaded"])
+
+    def test_preview_without_samples_does_not_download_regular_files(self):
+        api = PolygonAPI()
+        with patch.object(api, "_make_request", return_value=[{"index": 1}]), patch.object(
+            api, "_make_plain_request"
+        ) as read:
+            cases = api.get_preview_test_cases("1")
+        read.assert_not_called()
+        self.assertFalse(cases[0]["content_loaded"])
+
     def test_statement_mapping_preserves_source_fields_without_a_package(self):
         api = PolygonAPI()
         with patch.object(api, "_make_request", return_value={
@@ -117,7 +156,7 @@ class FastStatementTests(SimpleTestCase):
             with self.assertRaisesRegex(ValueError, "Invalid statement field"):
                 PolygonAPI().get_statement_data("1")
 
-    @patch("problems.polygon_api.requests.post")
+    @patch("problems.polygon_api.requests.Session.post")
     def test_duplicate_reads_share_one_call_within_an_action_only(self, post):
         post.return_value.json.return_value = {"status": "OK", "result": "std::ncmp.cpp"}
         api = PolygonAPI()
@@ -127,7 +166,7 @@ class FastStatementTests(SimpleTestCase):
         PolygonAPI()._make_request("problem.checker", {"problemId": "1"})
         self.assertEqual(post.call_count, 2)
 
-    @patch("problems.polygon_api.requests.post")
+    @patch("problems.polygon_api.requests.Session.post")
     def test_working_copy_updates_are_never_memoized(self, post):
         post.return_value.json.return_value = {"status": "OK", "result": None}
         api = PolygonAPI()

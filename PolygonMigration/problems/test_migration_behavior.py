@@ -57,6 +57,30 @@ class MigrationBehaviorTests(TestCase):
         self.assertNotIn("error", response.context)
         self.assertEqual(ProblemTestCase.objects.filter(problem=problem).count(), 15)
 
+    def test_initial_fetch_does_not_load_or_cache_regular_payloads(self):
+        self.api.get_test_cases_from_redis.return_value = None
+        preview = self.cases(15)
+        self.api.get_test_cases_from_redis.return_value = None
+        for case in preview:
+            case.update(input="", output="", content_loaded=False)
+        self.api.get_preview_test_cases.return_value = preview
+        response = self.client.post("/", {"problem_id": "900001"})
+        self.api.get_all_test_cases.assert_not_called()
+        self.api.store_test_cases_in_redis.assert_not_called()
+        self.assertFalse(response.context["test_content_complete"])
+        self.assertContains(response, "Load all test content")
+        self.assertContains(response, "Content loaded for 0 of 15 tests.")
+
+    def test_explicit_full_load_downloads_and_caches_complete_payloads(self):
+        self.cases(15)
+        self.api.get_test_cases_from_redis.return_value = None
+        response = self.client.post("/", {"problem_id": "900001", "load_all_tests": "1"})
+        self.api.get_preview_test_cases.assert_not_called()
+        self.api.get_all_test_cases.assert_called_once()
+        self.api.store_test_cases_in_redis.assert_called_once()
+        self.assertTrue(response.context["test_content_complete"])
+        self.assertEqual(response.context["loaded_test_count"], 15)
+
     def test_shrinking_twenty_tests_to_twelve_leaves_eight_old_rows(self):
         self.cases(20)
         self.post("migrate_to_db")

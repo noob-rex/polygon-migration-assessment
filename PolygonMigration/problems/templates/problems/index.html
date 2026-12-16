@@ -251,6 +251,26 @@
                 {% if all_test_cases %}
                 <div class="data-section">
                     <h3>All Test Cases ({{ all_test_cases|length }} total)</h3>
+                    {% if not test_content_complete %}
+                    <div class="alert alert-info">
+                        Content loaded for {{ loaded_test_count }} of {{ all_test_cases|length }} tests.
+                        The remaining rows show metadata only. Migration actions retrieve complete test files.
+                        {% if loaded_test_count == 0 %}
+                        <form method="post" class="mt-2" id="load-sample-tests-form">
+                            {% csrf_token %}
+                            <input type="hidden" name="problem_id" value="{{ problem_id }}">
+                            <input type="hidden" name="load_sample_tests" value="1">
+                            <button class="btn btn-outline-primary" type="submit">Load sample content</button>
+                        </form>
+                        {% endif %}
+                        <form method="post" class="mt-2" id="load-all-tests-form">
+                            {% csrf_token %}
+                            <input type="hidden" name="problem_id" value="{{ problem_id }}">
+                            <input type="hidden" name="load_all_tests" value="1">
+                            <button class="btn btn-outline-primary" type="submit">Load all test content</button>
+                        </form>
+                    </div>
+                    {% endif %}
                     <div class="table-responsive">
                         <table class="table table-striped table-bordered">
                             <thead class="table-dark">
@@ -267,13 +287,17 @@
                                 <tr>
                                     <td><strong>{{ test_case.index }}</strong></td>
                                     <td>
+                                        {% if test_case.content_loaded %}
                                         <code>{{ test_case.input_preview }}</code>
+                                        {% else %}<span class="text-muted">Not loaded</span>{% endif %}
                                         {% if test_case.full_input|length > 50 %}
                                             <button class="btn btn-sm btn-outline-info ms-2" onclick="showFullContent('input-{{ test_case.index }}', '{{ test_case.full_input|escapejs }}')">View Full</button>
                                         {% endif %}
                                     </td>
                                     <td>
+                                        {% if test_case.content_loaded %}
                                         <code>{{ test_case.output_preview }}</code>
+                                        {% else %}<span class="text-muted">Not loaded</span>{% endif %}
                                         {% if test_case.full_output|length > 50 %}
                                             <button class="btn btn-sm btn-outline-info ms-2" onclick="showFullContent('output-{{ test_case.index }}', '{{ test_case.full_output|escapejs }}')">View Full</button>
                                         {% endif %}
@@ -431,6 +455,19 @@
         if (testCasesForm) {
             testCasesForm.addEventListener('submit', function() {
                 showLoading('Migrating test cases to database...');
+            });
+        }
+
+        var fullTestsForm = document.getElementById('load-all-tests-form');
+        if (fullTestsForm) {
+            fullTestsForm.addEventListener('submit', function() {
+                showLoading('Downloading all test inputs and outputs from Polygon...');
+            });
+        }
+        var sampleTestsForm = document.getElementById('load-sample-tests-form');
+        if (sampleTestsForm) {
+            sampleTestsForm.addEventListener('submit', function() {
+                showLoading('Downloading sample inputs and outputs from Polygon...');
             });
         }
         

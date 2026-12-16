@@ -36,6 +36,10 @@ class PolygonAPI:
         self.api_key = settings.POLYGON_API_KEY
         self.api_secret = settings.POLYGON_API_SECRET
         self._response_cache = {}
+        self._session = requests.Session()
+
+    def close(self):
+        self._session.close()
 
     def _generate_api_sig(self, method_name, params):
         """
@@ -104,7 +108,9 @@ class PolygonAPI:
         post_params['time'] = request_time
         
         try:
-            response = requests.post(f"{self.API_URL}{method_name}", data=post_params, timeout=45)
+            response = self._session.post(
+                f"{self.API_URL}{method_name}", data=post_params, timeout=(5, 20)
+            )
             response.raise_for_status()
 
             if not expect_json:
@@ -196,6 +202,27 @@ class PolygonAPI:
             return tests
         except Exception:
             return []
+
+    def get_preview_test_cases(self, problem_id, testset="tests", load_samples=False):
+        """List test metadata, optionally downloading at most three sample pairs."""
+        tests = self._make_request("problem.tests", {"problemId": problem_id, "testset": testset})
+        cases = []
+        samples_loaded = 0
+        for test in tests:
+            is_sample = bool(test.get("useInStatements", False))
+            case = {
+                "index": test["index"], "manual": test.get("manual", False),
+                "is_sample": is_sample, "description": test.get("description", ""),
+                "input": "", "output": "", "content_loaded": False,
+            }
+            if load_samples and is_sample and samples_loaded < 3:
+                params = {"problemId": problem_id, "testset": testset, "testIndex": test["index"]}
+                case["input"] = self._make_plain_request("problem.testInput", params)
+                case["output"] = self._make_plain_request("problem.testAnswer", params)
+                case["content_loaded"] = True
+                samples_loaded += 1
+            cases.append(case)
+        return cases
 
     def get_all_test_cases(self, problem_id, testset='tests'):
         """
