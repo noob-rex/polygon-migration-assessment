@@ -4,7 +4,7 @@
 
 ## Scope and evidence
 
-The application reviewed is commit b60e680, including the added local and Google Drive adapters. Paths below are under PolygonMigration. Recommendations remain unimplemented. The new problems/test_migration_behavior.py tests characterize current behavior without changing migration logic.
+The analysis began at b60e680 and has been updated for the direct-statement performance change, including the local and Google Drive adapters. Paths below are under PolygonMigration. Recommendations remain unimplemented. The new problems/test_migration_behavior.py tests characterize current behavior without changing migration logic.
 
 Evidence is labelled as live verification, automated tests with isolated fixtures, or code reading. No claim is made that the candidate personally carried out these checks. PostgreSQL, Redis, Azure and custom checker compilation were not exercised live.
 
@@ -31,11 +31,11 @@ Rank 1 is highest within its category. Severity describes impact, while rank pro
 
 **Problem and evidence**
 
-get_all_test_cases in problems/polygon_api.py:352 catches an input/answer retrieval failure, replaces both fields with empty strings and still returns the case. Its source index and description remain, so the result resembles a normal test.
+get_all_test_cases in problems/polygon_api.py catches an input/answer retrieval failure, replaces both fields with empty strings and still returns the case. Its source index and description remain, so the result resembles a normal test.
 
-The database loops in problems/views.py:410 and :484 skip pairs whose stripped input or output is empty. They still return a general success message without expected, saved or skipped counts. The metadata count comes from another problem.tests request and can disagree with saved records.
+The database loops in problems/views.py skip pairs whose stripped input or output is empty. They still return a general success message without expected, saved or skipped counts. The metadata count comes from another problem.tests request and can disagree with saved records.
 
-The modified upload_pairs in problems/storage.py:59 verifies types but accepts empty strings. A source retrieval failure can therefore become empty cloud files. Separately, the database test action limits input/output to 260 characters without explaining that limit in its success message.
+The modified upload_pairs in problems/storage.py verifies types but accepts empty strings. A source retrieval failure can therefore become empty cloud files. Separately, the database test action limits input/output to 260 characters without explaining that limit in its success message.
 
 **Automated evidence**
 
@@ -93,7 +93,7 @@ This ranks second because create/update behavior needs to remain correct as prob
 
 The browser submits synchronous forms to index. showLoading displays an overlay, and the fetch message warns of several minutes of waiting. There is no durable operation ID, stage-by-stage progress, history or retry-from-failed-stage action.
 
-The storage action writes files before refreshing the display from Polygon. The exception handler at problems/views.py:520 says that all changes were rolled back. Cloud writes may already have completed, and successful context flags are not explicitly removed before rendering an error.
+The storage action writes files before refreshing the display from Polygon. The exception handler at problems/views.py says that all changes were rolled back. Cloud writes may already have completed, and successful context flags are not explicitly removed before rendering an error.
 
 **Automated evidence**
 
@@ -121,7 +121,7 @@ This ranks third because it supports diagnosis and recovery after core operation
 
 **Problem and evidence**
 
-index opens transaction.atomic at problems/views.py:186 and keeps it open through package downloads, per-test requests, uploads, optional compilation and display refresh. Additional remote solution calls for an existing problem occur before the block.
+index opens transaction.atomic at problems/views.py and keeps it open through statement and per-test requests, uploads, optional compilation and display refresh. Additional remote solution calls for an existing problem occur before the block.
 
 SQL rollback affects database writes, but cache writes and uploads do not participate in that transaction. There is no persistent operation state or recovery workflow for partial external completion. The storage abstraction propagates many errors but cannot make those writes transactional.
 
@@ -147,9 +147,9 @@ This ranks first because it governs failures across every dependency and provide
 
 **Problem and evidence**
 
-problems/views.py:index handles action selection, source acquisition, parsing, previews, metadata mapping, tag replacement, sample updates, general test updates, solution selection and provider invocation.
+problems/views.py:index handles action selection, source acquisition, statement mapping, previews, metadata mapping, tag replacement, sample updates, general test updates, solution selection and provider invocation.
 
-It selects actions through independent flags, duplicates test acquisition and solution-selection code, and contains similar positional update loops with different content policies. PolygonAPI also combines request signing, cache access, extraction, compilation and storage orchestration. upload_custom_checker repeats logic for configured and temporary directories.
+It selects actions through independent flags, duplicates test acquisition and solution-selection code, and contains similar positional update loops with different content policies. PolygonAPI also combines request signing, cache access, compilation and storage orchestration. upload_custom_checker repeats logic for configured and temporary directories.
 
 **Impact**
 
@@ -171,7 +171,7 @@ This ranks second because clearer ownership makes extension and testing substant
 
 **Problem and evidence**
 
-Cache reads and writes at polygon_api.py:735 and :785 use polygon_migration_test_cases_{polygon_id}. The storage action passes the database ID to delete_problem_test_case_cache at :705, which targets oj_dev_with_redis_storage_test_cases_{db_problem_id}*. In local mode that invalidator returns without clearing polygon:{polygon_id}.
+Cache reads and writes at polygon_api.py use polygon_migration_test_cases_{polygon_id}. The storage action passes the database ID to delete_problem_test_case_cache at :705, which targets oj_dev_with_redis_storage_test_cases_{db_problem_id}*. In local mode that invalidator returns without clearing polygon:{polygon_id}.
 
 The Redis reader also returns available cases when individual keys are missing. The caller treats that list as a cache hit without a completeness check or revision.
 
@@ -256,6 +256,6 @@ From the directory containing manage.py, run the following commands.
 ..\.venv\Scripts\python.exe manage.py test problems
 ~~~
 
-Eight behavior tests and the complete 14-test suite passed. These are assistant-run automated checks with controlled fixtures. They do not establish candidate authorship or personal exploration.
+Eight behavior tests and the complete 19-test suite passed. The five new statement/request tests cover the performance update. These are assistant-run automated checks with controlled fixtures. They do not establish candidate authorship or personal exploration.
 
-The assertions intentionally describe current defects. They are characterization tests for review, not requirements to preserve defects after a fix. None of the recommendations was implemented during this documentation work.
+The assertions intentionally describe current defects. They are characterization tests for review, not requirements to preserve defects after a fix. The direct-statement change removes the large-package download bottleneck and duplicate reads within an action. It does not implement the broader data-integrity, reconciliation or durable-operation recommendations above.

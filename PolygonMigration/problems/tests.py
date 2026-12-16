@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch, call
 from django.test import SimpleTestCase, override_settings
 
 from .storage import get_store, upload_pairs
+from .polygon_api import PolygonAPI
 
 
 class StorageTests(SimpleTestCase):
@@ -90,3 +91,50 @@ class GoogleDriveTests(SimpleTestCase):
         files.get_media.assert_called_once_with(fileId="output-id", supportsAllDrives=True)
         with self.assertRaises(ValueError):
             store.put("test_cases/7/01", b"1 2\n")
+
+
+class FastStatementTests(SimpleTestCase):
+    def test_statement_mapping_preserves_source_fields_without_a_package(self):
+        api = PolygonAPI()
+        with patch.object(api, "_make_request", return_value={
+            "english": {"name": "A+B", "legend": "Add $a+b$.", "input": "Two integers.",
+                        "output": "Their sum.", "notes": "Example.", "tutorial": "Add them."},
+        }) as request:
+            result = api.get_statement_data("69927")
+        request.assert_called_once_with("problem.statements", {"problemId": "69927"})
+        self.assertEqual(result, {
+            "title": "A+B", "legend": "Add $a+b$.", "input_format": "Two integers.",
+            "output_format": "Their sum.", "notes": "Example.", "editorial": "Add them.",
+        })
+
+    def test_missing_english_statement_fails_without_starting_a_download(self):
+        with patch.object(PolygonAPI, "_make_request", return_value={"russian": {}}):
+            with self.assertRaisesRegex(ValueError, "No english statement"):
+                PolygonAPI().get_statement_data("1")
+
+    def test_invalid_source_field_is_rejected(self):
+        with patch.object(PolygonAPI, "_make_request", return_value={"english": {"legend": None}}):
+            with self.assertRaisesRegex(ValueError, "Invalid statement field"):
+                PolygonAPI().get_statement_data("1")
+
+    @patch("problems.polygon_api.requests.post")
+    def test_duplicate_reads_share_one_call_within_an_action_only(self, post):
+        post.return_value.json.return_value = {"status": "OK", "result": "std::ncmp.cpp"}
+        api = PolygonAPI()
+        self.assertEqual(api._make_request("problem.checker", {"problemId": "1"}), "std::ncmp.cpp")
+        api._make_request("problem.checker", {"problemId": "1"})
+        self.assertEqual(post.call_count, 1)
+        PolygonAPI()._make_request("problem.checker", {"problemId": "1"})
+        self.assertEqual(post.call_count, 2)
+
+    @patch("problems.polygon_api.requests.post")
+    def test_working_copy_updates_are_never_memoized(self, post):
+        post.return_value.json.return_value = {"status": "OK", "result": None}
+        api = PolygonAPI()
+        api._make_request("problem.updateWorkingCopy", {"problemId": "1"})
+        api._make_request("problem.updateWorkingCopy", {"problemId": "1"})
+        self.assertEqual(post.call_count, 2)
+        api._make_request("problem.info", {"problemId": "1"})
+        api._make_request("problem.updateWorkingCopy", {"problemId": "1"})
+        api._make_request("problem.info", {"problemId": "1"})
+        self.assertEqual(post.call_count, 5)

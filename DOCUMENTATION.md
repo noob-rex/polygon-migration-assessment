@@ -4,7 +4,7 @@
 
 ## Scope and environment
 
-This document describes the application at b60e680, its subsequent behavior tests and the repository cleanup. Paths are relative to the repository root.
+This document describes the application including repository cleanup and the direct-statement performance update. Paths are relative to the repository root.
 
 The application uses Django 5.2.3 and server-rendered HTML. Staff users fetch Polygon problems, save metadata and test previews in a database, and upload complete input/output files to storage. The verified environment uses Python 3.12, SQLite, Django's default process-local cache and Google Drive. PostgreSQL, Redis and Azure remain supported configuration paths, but were not exercised live.
 
@@ -20,9 +20,9 @@ An earlier live run migrated Polygon example 69927, A+B, to database problem 1 w
 | Root routing | PolygonMigration/PolygonMigration/urls.py |
 | Login and email authentication | PolygonMigration/users/views.py and users/backends.py |
 | Shared fetch and migration handler | PolygonMigration/problems/views.py, index |
-| Statement parser | PolygonMigration/problems/views.py, parse_problem_html |
+| Statement mapping | PolygonMigration/problems/polygon_api.py, get_statement_data |
 | Forms, tags, previews and loading overlay | PolygonMigration/problems/templates/problems/index.html |
-| Polygon requests, cache, packages and checkers | PolygonMigration/problems/polygon_api.py, PolygonAPI |
+| Polygon requests, statements, cache and checkers | PolygonMigration/problems/polygon_api.py, PolygonAPI |
 | Problem, tag and test tables | PolygonMigration/problems/models.py |
 | Storage interface and adapter factory | PolygonMigration/problems/storage.py |
 | Drive credentials, folder creation, upload/update and read-back | PolygonMigration/problems/drive_storage.py |
@@ -95,17 +95,17 @@ index loads tags and checks whether the problem already exists by polygon_id. Fo
 The shared fetch sequence runs inside transaction.atomic.
 
 1. get_problem_info calls problem.info for limits and metadata.
-2. download_and_extract_package lists problem.packages, selects the highest-revision standard package and downloads it through problem.package. It extracts the ZIP in a temporary directory, reads problem.html and cleans up.
-3. parse_problem_html extracts title, legend, input/output specifications and notes.
+2. get_statement_data calls problem.statements and selects its English statement. This avoids downloading the full multi-megabyte problem package.
+3. The structured statement fields are mapped directly to title, legend, input/output specifications, notes and tutorial/editorial. A missing English statement or invalid field produces a clear error.
 4. get_all_test_cases calls problem.tests, then problem.testInput and problem.testAnswer for every source index. It maps useInStatements to is_sample.
 5. The complete fetched cases are cached for 30 minutes. Local mode uses polygon:{polygon_id}. Redis mode stores a count key and per-test JSON keys.
 6. The handler retrieves checker information and the reported test count, builds fetched_problem and produces 50-character previews with full content for the modal.
 
 The user sees metadata, statement sections and test previews. For a newly fetched problem, the main solution is obtained after database migration. An already saved problem can show it during fetch.
 
-Fetch creates no Problem or test records, although it writes cache data and temporary files. The updateWorkingCopy call for an existing problem also means the flow is not entirely read-only against Polygon.
+Fetch creates no Problem or test records, although it writes cache data. The updateWorkingCopy call for an existing problem also means the flow is not entirely read-only against Polygon.
 
-The current template applies linebreaksbr to extracted HTML fragments. Constraints and editorial are initialized to empty strings in the view.
+The current template escapes the returned statement strings and applies linebreaksbr. LaTeX remains text rather than being typeset. Constraints are initialized to an empty string, while tutorial content is mapped to editorial.
 
 ## Flow 3 — Migrate the problem to the database
 
@@ -115,7 +115,7 @@ The form submits problem_id, migrate_to_db=1, difficulty, tags and the CSRF toke
 
 index repeats the shared fetch sequence, using cached tests when available. It requires a nonempty difficulty and creates or updates Problem by polygon_id. It derives slug with slugify(title). Both polygon_id and slug have unique database constraints.
 
-The saved fields include title, difficulty, statement sections, limits, checker type, reported count and notes. Constraints and editorial receive the empty values prepared by the view. The handler clears existing tag relationships, creates missing ProblemTag rows and attaches the submitted tags.
+The saved fields include title, difficulty, statement sections, limits, checker type, reported count and notes. Constraints receive the empty value prepared by the view, and editorial receives the statement tutorial. The handler clears existing tag relationships, creates missing ProblemTag rows and attaches the submitted tags.
 
 It then selects cases with is_sample=True and creates or updates SampleTestCase rows by position. Sample input/output strings have trailing whitespace stripped, and empty pairs are skipped. Surplus old sample rows are not deleted.
 
@@ -165,7 +165,7 @@ The base URL is https://polygon.codeforces.com/api/. _generate_api_sig adds apiK
 | Method | Purpose |
 | --- | --- |
 | problem.info | Limits and metadata |
-| problem.packages and problem.package | List and download a standard package |
+| problem.statements | Retrieve English statement fields directly |
 | problem.tests | Test metadata and reported count |
 | problem.testInput and problem.testAnswer | Complete input/output text per source index |
 | problem.checker | Standard or custom checker identity |
@@ -173,7 +173,7 @@ The base URL is https://polygon.codeforces.com/api/. _generate_api_sig adds apiK
 | problem.updateWorkingCopy | Attempted for an already saved problem |
 | problem.viewFile | Custom checker source, with source/resource fallbacks |
 
-Statement text comes from the downloaded package. Unused helpers for statement, script and file listing were removed during repository cleanup.
+Statement text now comes from problem.statements. The unused ZIP downloader, HTML parser and lxml dependency were removed. Successful read responses are memoized only within one PolygonAPI instance/browser action, and working-copy updates invalidate that memo. New actions still check the source again.
 
 JSON responses with status FAILED raise errors. Plain-text endpoints bypass JSON status parsing. Several helpers turn failures into empty values, which limits callers' ability to distinguish missing content from a failed request.
 
@@ -222,7 +222,7 @@ Adapters implement ObjectStore.put(key, data). Provider selection and authentica
 ..\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
 ~~~
 
-The documentation work ran 14 tests successfully with no pending model changes. Six storage tests cover local bytes, mocked Azure uploads, mocked Drive creation/update/read-back and upload failures. Eight behavior tests cover the assigned edge cases, source-fetch failure, misleading rollback and stale storage files.
+The updated suite has 19 passing tests and no pending model changes. Six storage tests cover local bytes, mocked Azure uploads, mocked Drive creation/update/read-back and upload failures. Eight behavior tests cover the assigned edge cases, source-fetch failure, misleading rollback and stale storage files. Five additional tests cover direct statement mapping, missing/invalid fields, duplicate-read suppression and mutation invalidation.
 
 Behavior tests use an isolated database and controlled fixtures, without contacting Polygon or Drive. They characterize current behavior, including defects. The earlier live A+B and Drive checks are separate evidence.
 

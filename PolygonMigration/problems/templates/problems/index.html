@@ -413,7 +413,7 @@
             fetchForm.addEventListener('submit', function(e) {
                 // This is the fix for the original spinner problem
                 e.preventDefault(); 
-                showLoading('Fetching problem data and test cases (may take 3-4 minutes)...');
+                showLoading('Fetching statement and test cases from Polygon...');
                 setTimeout(() => fetchForm.submit(), 50);
             });
         }

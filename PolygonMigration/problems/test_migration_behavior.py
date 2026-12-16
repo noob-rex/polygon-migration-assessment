@@ -23,10 +23,10 @@ class MigrationBehaviorTests(TestCase):
         self.api.get_problem_info.return_value = {
             "name": "Review problem", "timeLimit": 1000, "memoryLimit": 256,
         }
-        self.api.download_and_extract_package.return_value = (
-            '<div class="title">Review problem</div>'
-            '<div class="legend"><p>Add integers.</p></div>'
-        )
+        self.api.get_statement_data.return_value = {
+            "title": "Review problem", "legend": "Add integers.",
+            "input_format": "", "output_format": "", "notes": "", "editorial": "",
+        }
         self.api.get_custom_checker_info.return_value = None
         self.api._make_request.side_effect = lambda method, params: (
             "std::ncmp.cpp" if method == "problem.checker" else []
@@ -71,7 +71,7 @@ class MigrationBehaviorTests(TestCase):
         self.assertEqual(problem.problem_test_cases.filter(order__gt=12).count(), 8)
 
     def test_identical_titles_fail_on_unique_slug_for_second_polygon_id(self):
-        self.api.download_and_extract_package.return_value = '<div class="title">Two Sum</div>'
+        self.api.get_statement_data.return_value["title"] = "Two Sum"
         self.post("migrate_to_db")
         response = self.post("migrate_to_db", "900002")
         self.assertEqual(response.status_code, 200)

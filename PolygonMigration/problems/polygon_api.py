@@ -8,7 +8,6 @@ from django.conf import settings
 import json
 import os
 import sys
-import zipfile
 import tempfile
 import redis
 from django.core.cache import cache
@@ -25,6 +24,10 @@ class PolygonAPI:
     Handles authentication, source data, test caching, checker compilation and storage migration.
     """
     API_URL = "https://polygon.codeforces.com/api/"
+    READ_METHODS = {
+        "problem.info", "problem.statements", "problem.tests",
+        "problem.checker", "problem.solutions", "problem.viewSolution",
+    }
 
     def __init__(self):
         """
@@ -32,6 +35,7 @@ class PolygonAPI:
         """
         self.api_key = settings.POLYGON_API_KEY
         self.api_secret = settings.POLYGON_API_SECRET
+        self._response_cache = {}
 
     def _generate_api_sig(self, method_name, params):
         """
@@ -85,6 +89,12 @@ class PolygonAPI:
         """
         if params is None:
             params = {}
+
+        cache_key = (method_name, json.dumps(params, sort_keys=True), expect_json)
+        if method_name == "problem.updateWorkingCopy":
+            self._response_cache.clear()
+        if method_name in self.READ_METHODS and cache_key in self._response_cache:
+            return self._response_cache[cache_key]
         
         api_sig, request_time = self._generate_api_sig(method_name, params.copy())
         
@@ -98,6 +108,8 @@ class PolygonAPI:
             response.raise_for_status()
 
             if not expect_json:
+                if method_name in self.READ_METHODS:
+                    self._response_cache[cache_key] = response.text
                 return response.text
 
             # Only try to parse JSON if we expect it
@@ -105,7 +117,10 @@ class PolygonAPI:
                 data = response.json()
                 if data.get('status') == 'FAILED':
                     raise Exception(f"Polygon API Error: {data.get('comment')}")
-                return data.get('result')
+                result = data.get('result')
+                if method_name in self.READ_METHODS:
+                    self._response_cache[cache_key] = result
+                return result
             except json.JSONDecodeError:
                 if expect_json:
                     raise
@@ -127,119 +142,23 @@ class PolygonAPI:
         """
         return self._make_request(method_name, params, expect_json=False)
 
-    def download_and_extract_package(self, problem_id, package_type='standard'):
-        """
-        Downloads the problem package from Polygon and extracts it to find problem.html.
-
-        Args:
-            problem_id (str): The Polygon problem ID.
-            package_type (str, optional): The type of package to download. Defaults to 'standard'.
-
-        Returns:
-            str: The content of the extracted problem.html file.
-
-        Raises:
-            Exception: If the package cannot be downloaded or extracted.
-        """
-        logger.info("Downloading package for problem %s", problem_id)
-        
-        # Create a temporary directory for extraction
-        temp_dir = tempfile.mkdtemp()
-        
-        try:
-            # First, get the problem info to get the package URL
-            problem_info = self.get_problem_info(problem_id)
-            if not problem_info:
-                raise Exception("Could not get problem info")
-            
-            # Get the latest package info
-            packages = self._make_request('problem.packages', {'problemId': problem_id})
-            if not packages:
-                raise Exception("No packages available for this problem")
-            
-            # Find the latest package
-            latest_package = None
-            for package in packages:
-                if package.get('type') == package_type:
-                    if not latest_package or package.get('revision', 0) > latest_package.get('revision', 0):
-                        latest_package = package
-            
-            if not latest_package:
-                raise Exception(f"No {package_type} package found for this problem")
-            
-            package_id = latest_package['id']
-            
-            # Download the package using direct HTTP request to get binary data
-            api_sig, request_time = self._generate_api_sig('problem.package', {
-                'problemId': problem_id,
-                'packageId': package_id,
-                'type': package_type
-            })
-            
-            post_params = {
-                'problemId': problem_id,
-                'packageId': package_id,
-                'type': package_type,
-                'apiKey': self.api_key,
-                'apiSig': api_sig,
-                'time': request_time
-            }
-            
-            response = requests.post(f"{self.API_URL}problem.package", data=post_params, timeout=45)
-            response.raise_for_status()
-            
-            # Check if response is actually a zip file
-            if not response.content.startswith(b'PK'):
-                # If not a zip file, it might be an error message
-                try:
-                    error_data = response.json()
-                    if error_data.get('status') == 'FAILED':
-                        raise Exception(f"Polygon API Error: {error_data.get('comment')}")
-                except:
-                    pass
-                raise Exception("Downloaded data is not a valid ZIP file")
-            
-            # Save the binary package data to a zip file
-            zip_path = os.path.join(temp_dir, f'problem_{problem_id}.zip')
-            with open(zip_path, 'wb') as f:
-                f.write(response.content)
-            
-            # Extract the zip file
-            extract_dir = os.path.join(temp_dir, 'extracted')
-            os.makedirs(extract_dir, exist_ok=True)
-            
-            with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                zip_ref.extractall(extract_dir)
-            
-            # Find problem.html in the extracted files
-            problem_html_path = None
-            for root, dirs, files in os.walk(extract_dir):
-                for file in files:
-                    if file == 'problem.html':
-                        problem_html_path = os.path.join(root, file)
-                        break
-                if problem_html_path:
-                    break
-            
-            if not problem_html_path:
-                raise Exception("problem.html not found in the extracted package")
-            
-            # Read the problem.html content before cleanup
-            with open(problem_html_path, 'r', encoding='utf-8') as f:
-                problem_html_content = f.read()
-            
-            logger.info("Successfully read problem.html content, length: %d characters", len(problem_html_content))
-            return problem_html_content
-            
-        except Exception as e:
-            raise Exception(f"Error downloading/extracting package: {e}")
-        finally:
-            # Clean up the temporary directory
-            try:
-                shutil.rmtree(temp_dir)
-                logger.debug("Cleaned up temporary directory: %s", temp_dir)
-            except Exception as cleanup_error:
-                logger.warning("Failed to clean up temporary directory %s: %s", temp_dir, cleanup_error)
+    def get_statement_data(self, problem_id, language="english"):
+        """Fetch statement fields directly without downloading a problem package."""
+        statements = self._make_request("problem.statements", {"problemId": problem_id})
+        statement = statements.get(language) if isinstance(statements, dict) else None
+        if not isinstance(statement, dict):
+            raise ValueError(f"No {language} statement is available for this problem")
+        mapping = {
+            "title": "name", "legend": "legend", "input_format": "input",
+            "output_format": "output", "notes": "notes", "editorial": "tutorial",
+        }
+        result = {}
+        for target, source in mapping.items():
+            value = statement.get(source, "")
+            if not isinstance(value, str):
+                raise ValueError(f"Invalid statement field: {source}")
+            result[target] = value
+        return result
 
     def get_problem_info(self, problem_id):
         """
@@ -804,5 +723,3 @@ class PolygonAPI:
             
         except Exception as e:
             logger.error(f"Error clearing test cases from Redis for polygon_id {polygon_id}: {e}")
-
-            

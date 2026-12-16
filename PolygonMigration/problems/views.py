@@ -3,8 +3,6 @@ from .polygon_api import PolygonAPI
 from .models import Problem, SampleTestCase, ProblemTestCase, ProblemTag
 from django.utils.text import slugify
 from django.conf import settings
-import re
-import lxml.html
 import logging
 import json
 from django.contrib.auth.decorators import user_passes_test
@@ -12,74 +10,6 @@ from django.db import transaction
 
 logger = logging.getLogger(__name__)
 
-def parse_problem_html(html_content):
-    """
-    Parses a Polygon problem.html content and extracts key fields such as title, legend, input/output formats, and notes.
-
-    Args:
-        html_content (str): The HTML content of the problem.html file.
-
-    Returns:
-        dict: A dictionary containing the extracted fields:
-            - title (str): The problem title.
-            - legend (str): The problem statement/legend HTML.
-            - input_format (str): The input specification HTML.
-            - output_format (str): The output specification HTML.
-            - notes (str): The notes HTML (if present).
-    """
-    logger.info('Entered parse_problem_html with content length=%d', len(html_content))
-    tree = lxml.html.fromstring(html_content)
-
-    def get_div_inner_html(tree, class_name, skip_section_title=False):
-        """
-        Extracts the inner HTML of a div with a given class name from the lxml tree.
-
-        Args:
-            tree (lxml.html.HtmlElement): The parsed HTML tree.
-            class_name (str): The class name of the div to extract.
-            skip_section_title (bool): If True, skips the first child div with class 'section-title'.
-
-        Returns:
-            str: The concatenated inner HTML of the div's children, or an empty string if not found.
-        """
-        div = tree.xpath(f'//div[@class="{class_name}"]')
-        if not div:
-            return ''
-        div = div[0]
-        # Get all children as HTML
-        children = div.getchildren()
-        html_parts = []
-        for child in children:
-            # For input/output, skip the first section-title div if requested
-            if skip_section_title and child.tag == 'div' and 'section-title' in child.get('class', ''):
-                continue
-            html_parts.append(lxml.html.tostring(child, encoding='unicode'))
-        content = ''.join(html_parts).strip()
-        # Remove leading <p></p> tags
-        content = re.sub(r'^(<p>\s*</p>)+', '', content)
-        return content
-
-    legend = get_div_inner_html(tree, 'legend')
-    input_format = get_div_inner_html(tree, 'input-specification', skip_section_title=True)
-    output_format = get_div_inner_html(tree, 'output-specification', skip_section_title=True)
-
-    # Title extraction
-    title = ''
-    title_div = tree.xpath('//div[@class="title"]')
-    if title_div:
-        title = title_div[0].text_content().strip()
-
-    notes = get_div_inner_html(tree, 'note', skip_section_title=True)
-
-    logger.debug('Extracted title=%s, legend length=%d, input_format length=%d, output_format length=%d', title, len(legend), len(input_format), len(output_format))
-    logger.info('Exiting parse_problem_html')
-    return {
-        'title': title,
-        'legend': legend,
-        'input_format': input_format,
-        'output_format': output_format,
-        'notes': notes,
-    }
 
 @user_passes_test(lambda u: u.is_authenticated and u.is_staff, login_url='/users/login/')
 def index(request):
@@ -198,12 +128,8 @@ def index(request):
                     info = api.get_problem_info(polygon_id)
                     logger.debug('Polygon problem info: %s', info)
                     
-                    # Download and extract the problem package, then parse problem.html
-                    problem_html_content = api.download_and_extract_package(polygon_id)
-                    logger.debug('Downloaded and extracted problem_html_content, length: %d', len(problem_html_content))
-                    html_data = parse_problem_html(problem_html_content)
-                    logger.debug('Parsed html_data: %s', html_data)
-                    
+                    # Statement fields are available directly through the small JSON API.
+                    html_data = api.get_statement_data(polygon_id)
 
                     # Fetch all test cases for display
                     all_test_cases = []
@@ -249,7 +175,7 @@ def index(request):
                     input_format = html_data['input_format']
                     output_format = html_data['output_format']
                     constraints = ''
-                    editorial = ''
+                    editorial = html_data.get("editorial", "")
                     time_limit = info.get('timeLimit', 1000)
                     memory_limit = info.get('memoryLimit', 256)
                     checker_type = api._make_request('problem.checker', {'problemId': polygon_id}) or 'ncmp'
